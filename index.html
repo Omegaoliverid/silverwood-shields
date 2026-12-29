@@ -1,0 +1,89 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Shield Wall: player board</title><link rel="icon" href="data:,">
+<style>
+:root{--bg:#1d1a17;--ink:#eadfc8;--muted:#a8997c;--gold:#c9a25a;--panel:#2a2520}
+*{box-sizing:border-box}html{background:#12141c}html,body{margin:0;color:var(--ink);font-family:Georgia,serif}
+body{background:transparent;min-height:100vh}
+#bg{position:fixed;inset:0;z-index:-1;background:linear-gradient(rgba(14,14,20,.15),rgba(10,10,16,.55)),url(mural.webp) center/cover no-repeat;transition:filter .6s}
+body.lit #bg{filter:brightness(.6) saturate(.8)}
+header{text-align:center;padding:18px 16px 6px}h1{font-weight:400;letter-spacing:.06em;margin:0;font-size:clamp(26px,6vw,40px)}
+.sub{color:var(--muted);font-style:italic;margin-top:4px}
+.bar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px 16px}
+input{font:inherit;font-size:18px;padding:8px 12px;border-radius:6px;border:1px solid #6b5a3e;background:#14110e;color:var(--ink);width:min(260px,60vw);text-transform:uppercase}
+button{font:inherit;font-size:17px;padding:8px 14px;border-radius:6px;border:1px solid #8a6c3a;background:#3a2e20;color:var(--ink);cursor:pointer}
+button:active{transform:translateY(1px)}#lantern{display:none;background:#1f3357;border-color:#6f9fd0}
+body.lit #lantern{background:#6f9fd0;color:#0b1020}
+#msg{text-align:center;min-height:1.4em;color:var(--gold);padding:0 16px}
+.wall{display:flex;gap:4vw;justify-content:center;align-items:flex-start;padding:10px 16px;flex-wrap:wrap}
+.shield{position:relative;width:min(44vw,480px);aspect-ratio:1;background-size:100% 100%;filter:drop-shadow(0 10px 18px #000c)}
+@media (max-width:700px){.shield{width:min(92vw,460px)}}
+.grid{position:absolute;left:18.75%;top:18.75%;width:62.5%;aspect-ratio:1;display:grid;grid-template-columns:repeat(5,1fr);gap:0}
+.slot{position:relative;aspect-ratio:1;outline:1px solid rgba(0,0,0,.35)}
+.slot.sel{outline:2px solid var(--gold);z-index:2}
+.tile{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-drag:none;cursor:grab}
+.tile.sel{outline:3px solid var(--gold);outline-offset:-3px}
+h2{font-weight:400;text-align:center;margin:18px 0 4px;font-size:22px}
+#tray{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;padding:8px 16px 30px;max-width:900px;margin:0 auto;min-height:80px}
+#tray .tile{aspect-ratio:1;height:auto;border-radius:3px;box-shadow:0 2px 6px #0008}
+.drag{position:fixed;pointer-events:none;z-index:50;opacity:.9;box-shadow:0 6px 18px #000a}
+footer{text-align:center;color:var(--muted);font-size:14px;padding:0 16px 24px}
+header,.bar,#msg,h2,footer{text-shadow:0 1px 3px #000,0 0 14px #000}
+
+footer button{font-size:14px;padding:4px 10px;background:transparent}
+</style></head><body><div id="bg"></div>
+<header><h1>The Shield Wall</h1><div class="sub">Two seals. Fifty tiles. Only one way they fit.</div></header>
+<div class="bar"><input id="pw" placeholder="Code from your GM" aria-label="Code from your GM" autocomplete="off" autocapitalize="characters"><button id="go">Add tiles</button><button id="lantern">Moonlight lantern</button></div>
+<div id="msg" role="status"></div>
+<div class="wall"><div class="shield" id="shA"><div class="grid" id="gA"></div></div><div class="shield" id="shB"><div class="grid" id="gB"></div></div></div>
+<h2>Your tiles</h2><div id="tray"></div>
+<footer>Drag a tile onto a seal, or tap a tile and then tap a square. Drag it back down to the tiles to remove it.<br>When you think the wall is finished, show your GM.<br><br><button id="reset">Clear the wall</button></footer>
+<script>
+// A code is only a list of tile numbers. This page does not know who hands them out, where a tile belongs or when the wall is right.
+const T=["0052fdd94a","031c293b2e","0476953f1b","0bb93d354a","0bba03c896","151ab80e3f","17963a0aac","1e5e6ec768","1eb548d2e8","250349047b","285a03eb83","2ceb1c71bf","3c199d5a49","3f09b160a7","3fc943e08a","48bf2b4e0b","4c631070ce","4da5b5c53f","5140e22c30","565d81223a","5a6d253fee","5b05b355b5","5b33781bc6","5dc627885e","647c07e8d0","6910fff3af","7063387b21","75abbd2a44","830c46d44a","9352c4325f","992ed5792e","ad0c42b3a5","ad44eb0ad7","ae7cbd95ba","b6e236fa1e","b9cbff9f58","bcd3659ea2","bf2410f210","c871b290c8","ccd10d0ecf","d56ae693d7","d7052cb816","e2e0e51d0e","e4203ed658","ee791c289d","ef72b6da0e","f1c628a1cc","f21c399cac","f2d3ad8084","fe862dfd2f"],AB='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+let st={own:[],place:{},lit:false,lamp:false};
+try{const s=JSON.parse(localStorage.getItem('shield-board-1')||'null');if(s)st=Object.assign(st,s)}catch(e){}
+const save=()=>{try{localStorage.setItem('shield-board-1',JSON.stringify(st))}catch(e){}};
+const $=id=>document.getElementById(id);let sel=null;
+const owned=()=>st.own;
+const sum=v=>{let c=7n;for(let x=v;x>0n;x>>=5n)c=(c*33n+(x&31n))&0xfffffn;return (c^(c>>10n))&1023n};
+function img(k){const e=document.createElement('img');e.className='tile';e.draggable=false;e.dataset.k=k;e.src='t/'+k+(st.lit?'l':'')+'.webp';e.alt='Tile '+(T.indexOf(k)+1);bind(e);return e}
+function render(){
+  document.querySelectorAll('.drag').forEach(x=>x.remove());
+  document.body.classList.toggle('lit',st.lit);$('lantern').style.display=st.lamp?'inline-block':'none';
+  $('shA').style.backgroundImage=`url(${st.lit?'discAl':'disc'}.webp)`;$('shB').style.backgroundImage=`url(${st.lit?'discBl':'disc'}.webp)`;
+  for(const s of 'AB'){const g=$('g'+s);g.innerHTML='';for(let i=0;i<25;i++){const d=document.createElement('div');d.className='slot';d.dataset.slot=s+i;
+    const k=Object.keys(st.place).find(k=>st.place[k]===s+i);if(k&&owned().includes(k))d.appendChild(img(k));
+    d.onclick=()=>{if(sel){put(sel,s+i)}};g.appendChild(d)}}
+  const tr=$('tray');tr.innerHTML='';owned().filter(k=>!st.place[k]).sort().forEach(k=>tr.appendChild(img(k)));
+}
+function put(k,slot){for(const o in st.place)if(st.place[o]===slot&&o!=k)delete st.place[o];
+  if(slot)st.place[k]=slot;else delete st.place[k];sel=null;save();render()}
+function bind(e){let sx,sy,moved=false,ghost=null;
+  e.addEventListener('pointerdown',ev=>{ev.preventDefault();sx=ev.clientX;sy=ev.clientY;moved=false;e.setPointerCapture(ev.pointerId)});
+  e.addEventListener('pointermove',ev=>{if(!e.hasPointerCapture(ev.pointerId))return;
+    if(!moved&&Math.hypot(ev.clientX-sx,ev.clientY-sy)>6){moved=true;const r=e.getBoundingClientRect();ghost=e.cloneNode();ghost.classList.add('drag');ghost.style.width=r.width+'px';ghost.style.height=r.height+'px';document.body.appendChild(ghost);e.style.opacity=.3}
+    if(ghost){ghost.style.left=ev.clientX-ghost.offsetWidth/2+'px';ghost.style.top=ev.clientY-ghost.offsetHeight/2+'px'}});
+  const cancel=()=>{if(ghost){ghost.remove();ghost=null}e.style.opacity=1};
+  e.addEventListener('pointercancel',()=>{cancel();render()});
+  e.addEventListener('lostpointercapture',()=>{if(ghost){cancel();render()}});
+  e.addEventListener('pointerup',ev=>{const k=e.dataset.k;
+    if(ghost){const t=(ghost.remove(),ghost=null,e.style.opacity=1,document.elementFromPoint(ev.clientX,ev.clientY));
+      const slot=t&&t.closest('.slot');if(slot)put(k,slot.dataset.slot);else if(t&&t.closest('#tray'))put(k,null);else render();return}
+    ev.stopPropagation();
+    if(sel===k){sel=null;render();return}
+    if(sel&&e.parentElement.classList.contains('slot')){put(sel,e.parentElement.dataset.slot);return}
+    sel=k;document.querySelectorAll('.tile.sel').forEach(x=>x.classList.remove('sel'));e.classList.add('sel')});
+}
+$('tray').addEventListener('click',ev=>{if(sel&&ev.target.id==='tray')put(sel,null)});
+function unlock(){const s=$('pw').value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(!s)return;
+  let v=0n,ok=s.length===13;for(const c of s){const i=AB.indexOf(c);if(i<0)ok=false;else v=(v<<5n)|BigInt(i)}
+  const w=v>>10n;if(!ok||(v&1023n)!==sum(w)||w>>51n){$('msg').textContent='That code does not work. Check it with your GM.';return}
+  const got=T.filter((k,i)=>(w>>BigInt(i))&1n&&!st.own.includes(k)),lamp=(w>>50n)&1n&&!st.lamp;
+  if(!got.length&&!lamp){$('msg').textContent='You already hold those tiles.';return}
+  st.own.push(...got);if(lamp)st.lamp=true;save();$('pw').value='';
+  $('msg').textContent=got.length+' tiles added.'+(lamp?' A moonlight lantern flickers into your hands.':'');render()}
+$('go').onclick=unlock;$('pw').addEventListener('keydown',e=>{if(e.key==='Enter')unlock()});
+$('lantern').onclick=()=>{st.lit=!st.lit;save();render()};
+$('reset').onclick=()=>{st.place={};save();render()};
+render();
+</script></body></html>
